@@ -101,7 +101,8 @@ jobs:
             $exeEntry = $zip.Entries | Where-Object { $_.FullName -eq "app.exe" } | Select-Object -First 1
             if (-not $exeEntry) { throw "app.exe not found inside MSIX" }
             $ms = New-Object System.IO.MemoryStream
-            $exeEntry.CopyTo($ms)
+            $exeStream = $exeEntry.Open()
+            try { $exeStream.CopyTo($ms) } finally { $exeStream.Dispose() }
             $text = [System.Text.Encoding]::ASCII.GetString($ms.ToArray())
             $manEntry = $zip.Entries | Where-Object { $_.FullName -eq "AppxManifest.xml" } | Select-Object -First 1
             if (-not $manEntry) { throw "AppxManifest.xml not found inside MSIX" }
