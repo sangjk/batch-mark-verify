@@ -90,7 +90,7 @@ jobs:
       #   C. 资源完整性：清单引用的 Assets\*.png 必须都在包内
       # 任一失败即流水线红，禁止上传 Partner Center（AGENT.md「认证 10.1.2.10 系统性问题族」）
       - name: MSIX 自检（启动修复 + 清单合规 + 资源完整性）
-        shell: powershell
+        shell: pwsh
         run: |
           $msix = Get-ChildItem "target/msix" -Filter *.msix | Select-Object -First 1
           if (-not $msix) { throw "msix not found under target/msix" }
