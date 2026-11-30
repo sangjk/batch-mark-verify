@@ -19,7 +19,8 @@ import { activationVerify, openExternal } from '../tauri'
 import { t } from '../i18n'
 
 /** 固定价激活码在线购买页（Google Apps Script 发码接口，全项目通用，不要改） */
-export const ACTIVATION_PURCHASE_URL =
+// 注意：<script setup> 内禁止 ES module export（Vue 3.3+ 编译报错），故此处仅用 const。
+const ACTIVATION_PURCHASE_URL =
   'https://script.google.com/macros/s/AKfycbz6t3u60P25pyiSbycRp9hLXprXqYum81CyyRgawQk-kdZVg_khDi1tDOmPFYB4ya7i/exec'
 
 const props = withDefaults(
