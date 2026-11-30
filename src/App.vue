@@ -33,17 +33,19 @@ watch(appLocale, (l) => {
   void setAppLocale(l)
 })
 
+/** 支付入口（顶层定义，供命令总线与模板 @request-pay 共用） */
+const openPay = () => {
+  if (appLocale.value === 'en-US') activationOpen.value = true
+  else payOpen.value = true
+}
+
 onMounted(async () => {
   const w = win.value
   if (!w) return
   // 把对接文件里注册的命令挂到窗口命令总线
   // 支付入口按界面语言路由：中文 → V免签收银台；英文 → 离线激活码弹窗。
   // 任一方激活后共用同一 license 落盘，全局解锁、无需二次付费。
-const openPay = () => {
-  if (appLocale.value === 'en-US') activationOpen.value = true
-  else payOpen.value = true
-}
-const handlers = setupCommands({ win: w, openPay })
+  const handlers = setupCommands({ win: w, openPay })
   for (const [id, fn] of Object.entries(handlers)) w.on(id, fn)
   // 追加对接文件声明的增量菜单
   extraMenus.forEach((m) => w.addMenu(m))
