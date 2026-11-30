@@ -1,0 +1,187 @@
+# CI 打包与发布 —— EXE(NSIS) + MSIX，全部在 GitHub 完成，本地禁止打包
+#
+# 触发：push main / 打 v* tag / 手动（重跑自动命中 npm 与 rust 缓存，不重复装依赖）
+# 产物：发布到 Release（tag = v<版本号>），不在 Actions 保留构建产物（避免免费存储超标）
+#   1. <软件名>_<版本>_x64-setup.exe —— NSIS 安装包，直接分发
+#   2. <软件名>-<版本>-x64.msix —— 微软商店提交用（免签名，商店代签；
+#      标识绑定见 src-tauri/msix/AppxManifest.xml，与 Partner Center 产品标识一致）
+name: build-release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-exe-msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Node（含 npm 缓存）
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      # 前端校验（typecheck + i18n 一一对应）：本机低配不装依赖，校验全部上移 CI，红即停
+      - name: 前端校验（typecheck + i18n）
+        run: npm run preflight
+
+      # 图标生成：本地只复制 app-icon.png（纯文件操作），全套图标在这里生成；
+      # 未提供 app-icon.png 时沿用仓库现有图标
+      - name: 生成图标（如提供 app-icon.png）
+        shell: powershell
+        run: |
+          if (Test-Path "src-tauri/icons/app-icon.png") {
+            npx tauri icon src-tauri/icons/app-icon.png
+          } else {
+            Write-Host "no app-icon.png, keep existing icons"
+          }
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust 构建缓存
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: 读取版本号与产品名
+        shell: bash
+        run: |
+          echo "APP_VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
+          echo "PRODUCT_NAME=$(jq -r '.productName' src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
+
+      # 同时产出：NSIS 安装包（bundle/nsis/*-setup.exe）与原始 exe（MSIX 载荷）
+      - name: 构建（NSIS 安装包 + 原始 exe）
+        run: npx tauri build --bundles nsis
+
+      # 启动冒烟：直接运行 release exe，10 秒不退出才算过。
+      # 覆盖启动期 panic / 缺依赖类问题；注意它抓不到「清单 EntryPoint 非法」那类缺陷
+      # （直接跑 exe 会绕过激活流程，永远正常）—— 那类由下面的 AUMID 激活冒烟负责。
+      - name: 启动冒烟测试（防启动期 panic）
+        shell: powershell
+        run: |
+          $exe = "src-tauri/target/release/base-window.exe"
+          if (-not (Test-Path $exe)) { throw "exe not found: $exe" }
+          $proc = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 10
+          if ($proc.HasExited) {
+            throw "app exited at launch (code $($proc.ExitCode)) - see AGENT.md pit #17 (startup panic)"
+          }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "launch smoke: PASS (process alive after 10s)"
+
+      # 免签名 MSIX：清单含商店产品标识，版本号自动从 tauri.conf.json 同步为四段制
+      - name: 打包 MSIX（商店标识，免签名）
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-msix.ps1 -ExePath "src-tauri/target/release/base-window.exe"
+
+      # MSIX 自检（上传商店前的最后一道闸门）：解包校验
+      #   A. 启动修复：踩坑清单 #17 的 WebView2 标记串必须命中，且不得出现 VC 运行库 / WebView2Loader
+      #   B. 清单合规：EntryPoint=Windows.FullTrustApplication / runFullTrust / Windows.Desktop / 无 TODO_
+      #   C. 资源完整性：清单引用的 Assets\*.png 必须都在包内
+      # 任一失败即流水线红，禁止上传 Partner Center（AGENT.md「认证 10.1.2.10 系统性问题族」）
+      - name: MSIX 自检（启动修复 + 清单合规 + 资源完整性）
+        shell: powershell
+        run: |
+          $msix = Get-ChildItem "target/msix" -Filter *.msix | Select-Object -First 1
+          if (-not $msix) { throw "msix not found under target/msix" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($msix.FullName)
+          try {
+            $names = @($zip.Entries | ForEach-Object { $_.FullName })
+            $exeEntry = $zip.Entries | Where-Object { $_.FullName -eq "app.exe" } | Select-Object -First 1
+            if (-not $exeEntry) { throw "app.exe not found inside MSIX" }
+            $ms = New-Object System.IO.MemoryStream
+            $exeEntry.CopyTo($ms)
+            $text = [System.Text.Encoding]::ASCII.GetString($ms.ToArray())
+            $manEntry = $zip.Entries | Where-Object { $_.FullName -eq "AppxManifest.xml" } | Select-Object -First 1
+            if (-not $manEntry) { throw "AppxManifest.xml not found inside MSIX" }
+            $reader = New-Object System.IO.StreamReader($manEntry.Open())
+            $manifest = $reader.ReadToEnd()
+            $reader.Dispose()
+            # Ignore XML comments in content gates: explanatory comments may mention
+            # the forbidden literal without being an actual EntryPoint value.
+            $manifestCheck = [regex]::Replace($manifest, '(?s)<!--.*?-->', '')
+          } finally { $zip.Dispose() }
+
+          # A. 启动修复（踩坑清单 #17）
+          foreach ($must in @("WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "EBWebView")) {
+            if (-not $text.Contains($must)) { throw "MSIX payload missing marker: $must (pit #17 fix not compiled in)" }
+          }
+          foreach ($bad in @("VCRUNTIME140", "MSVCP140", "WebView2Loader")) {
+            if ($text.Contains($bad)) { throw "MSIX payload unexpectedly contains: $bad" }
+          }
+
+          # B. 清单合规（踩坑清单 #18 / Partner Center 要求）
+          if ($manifestCheck -notmatch 'EntryPoint="Windows\.FullTrustApplication"') {
+            throw "manifest EntryPoint must be Windows.FullTrustApplication - launch crash root cause (pit #18)"
+          }
+          if ($manifestCheck -match 'Windows\.FullTrustProcess') {
+            throw "manifest still contains invalid EntryPoint Windows.FullTrustProcess"
+          }
+          if ($manifestCheck -notmatch 'runFullTrust') { throw "manifest missing rescap:runFullTrust" }
+          if ($manifestCheck -notmatch 'Name="Windows\.Desktop"') { throw "manifest missing TargetDeviceFamily Windows.Desktop" }
+          if ($manifestCheck -match 'TODO_') { throw "manifest still contains TODO_ placeholders" }
+          $eps = @([regex]::Matches($manifestCheck, 'EntryPoint="([^"]*)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+          if ($eps.Count -ne 1 -or $eps[0] -ne "Windows.FullTrustApplication") {
+            throw "manifest EntryPoint values inconsistent or wrong: $($eps -join ', ') (must be exactly Windows.FullTrustApplication)"
+          }
+
+          # C. 资源完整性：清单引用的每个 Assets\*.png 都必须在包里
+          $refs = @([regex]::Matches($manifest, 'Assets\\[A-Za-z0-9_\.\-]+\.png') | ForEach-Object { $_.Value })
+          if ($refs.Count -eq 0) { throw "manifest references no Assets\*.png" }
+          foreach ($ref in $refs) {
+            $asset = $ref -replace '\\', '/'
+            if (-not ($names -contains $asset)) { throw "manifest references missing asset in package: $ref" }
+          }
+          Write-Host "MSIX self-check: PASS (launch fix + manifest compliance + assets, $($refs.Count) assets)"
+
+      # AUMID 激活冒烟（上传商店前最有价值的一道闸门）：松散注册 MSIX 后走真实激活路径
+      # shell:AppsFolder\<AUMID>，要求出现可见主窗口 —— 这正是认证 10.1.2.10 的复刻。
+      # 语义：注册不了 / 拿不到 AUMID（runner 环境能力问题）→ 警告放行；
+      #       能激活但始终无窗口（应用缺陷）→ 失败拦截。
+      - name: AUMID 激活冒烟（复刻认证启动路径）
+        shell: powershell
+        run: |
+          $msix = (Get-ChildItem "target/msix" -Filter *.msix | Select-Object -First 1).FullName
+          if (-not $msix) { throw "msix not found under target/msix" }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "scripts/msix-activation-test.ps1" -MsixPath $msix
+          if ($LASTEXITCODE -ne 0) { throw "AUMID activation smoke failed - Store cert 10.1.2.10 class (check AppxManifest EntryPoint, pit #18)" }
+
+      - name: 整理产物
+        shell: bash
+        run: |
+          mkdir -p out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/ 2>/dev/null || cp src-tauri/target/release/bundle/nsis/*.exe out/
+          cp target/msix/*.msix "out/${PRODUCT_NAME}-${APP_VERSION}-x64.msix"
+          ls -lh out
+
+      - name: 生成校验和
+        shell: bash
+        working-directory: out
+        run: sha256sum * > checksums.sha256
+
+      # 直接发布 Release，不保留 artifact（避免免费存储超标）
+      - name: 发布到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: ${{ env.PRODUCT_NAME }} v${{ env.APP_VERSION }}
+          body: |
+            自动构建（commit ${{ github.sha }}）
+
+            - `${{ env.PRODUCT_NAME }}_${{ env.APP_VERSION }}_x64-setup.exe` —— Windows x64 安装包，下载后直接运行
+            - `${{ env.PRODUCT_NAME }}-${{ env.APP_VERSION }}-x64.msix` —— 微软商店提交包（免签名，上传至 Partner Center 后由微软签名）
+
+            首次运行未签名 exe 可能被 SmartScreen 提示，点「更多信息 → 仍要运行」即可。
+          files: |
+            out/*
