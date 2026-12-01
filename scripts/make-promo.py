@@ -173,19 +173,21 @@ def left_brand(img, main_title, sub, slogans, tags, logo_y=150):
         center_text(d, CX, y, s, font(fs, bold=(i == 0)), TEXT if i != 0 else DARK)
         y += fs + 46
 
-    # 底部胶囊标签
-    ty = 1830
-    positions = []
-    cur_x = CX
-    widths = []
-    for tag in tags:
-        bbox = d.textbbox((0, 0), tag, font=font(36))
-        widths.append(bbox[2] - bbox[0] + 90)
-    total = sum(widths) + 24 * (len(tags) - 1)
-    x = CX - total / 2
-    for tag, w in zip(tags, widths):
-        pill(d, x + w / 2, ty, tag, font(36), (255, 255, 255), DARK, DARK)
-        x += w + 24
+    # 底部胶囊标签：分两行（3+3），保证每行宽度不超出左侧 1180px 安全区
+    ty = 1780
+    rows = [tags[:3], tags[3:]]
+    for row in rows:
+        widths = []
+        for tag in row:
+            bbox = d.textbbox((0, 0), tag, font=font(36))
+            widths.append(bbox[2] - bbox[0] + 90)
+        total = sum(widths) + 24 * (len(row) - 1)
+        # 限制在左区安全范围 [180, 1280] 内居中
+        x = max(180, CX - total / 2)
+        for tag, w in zip(row, widths):
+            pill(d, x + w / 2, ty, tag, font(36), (255, 255, 255), DARK, DARK)
+            x += w + 24
+        ty += 82
 
 def build(idx, ui, main_title, sub, slogans, tags, layout):
     img = BG.copy()
