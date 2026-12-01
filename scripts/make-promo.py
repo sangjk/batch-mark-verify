@@ -208,7 +208,7 @@ def build(idx, ui, main_title, sub, slogans, tags, layout):
         local_zoom(img, ui, (60, 1000, 1300, 1450), (2600, 300, 3660, 800), '批量处理与进度')
     path = os.path.join(OUT, f'宣传图-0{idx}-' + ['软件介绍', '核心功能', '功能展示', '使用效果'][idx - 1] + '.png')
     img.save(path, 'PNG')
-    print('saved:', path)
+    print('saved image:', os.path.basename(path).encode('ascii', 'replace').decode())
 
 def main():
     overview = os.path.join(SRC, 'ui-overview.png')
