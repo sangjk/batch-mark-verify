@@ -37,23 +37,26 @@ jobs:
       - name: pip install Pillow
         run: python -m pip install pillow
 
-      - name: 启动 vite dev server（后台）
+      - name: 启动 vite 并截取真实界面（同步骤保活）
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "npm" -ArgumentList "run","dev" -PassThru -WindowStyle Hidden
           Write-Host "vite pid=$($p.Id)"
-          # 等待端口就绪
-          for ($i=0; $i -lt 30; $i++) {
-            try {
-              $r = Invoke-WebRequest -Uri "http://127.0.0.1:1420" -UseBasicParsing -TimeoutSec 2
-              if ($r.StatusCode -eq 200) { Write-Host "vite ready"; break }
-            } catch {}
-            Start-Sleep -Seconds 1
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 45; $i++) {
+              try {
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:1420" -UseBasicParsing -TimeoutSec 2
+                if ($r.StatusCode -eq 200) { Write-Host "vite ready"; $ready = $true; break }
+              } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw "vite did not start on port 1420" }
+            node scripts/capture-ui.mjs
+            if ($LASTEXITCODE -ne 0) { throw "capture-ui.mjs failed" }
+          } finally {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           }
-
-      - name: 截取真实界面
-        shell: pwsh
-        run: node scripts/capture-ui.mjs
 
       - name: 合成四张宣传图
         shell: pwsh
