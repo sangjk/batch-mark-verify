@@ -134,6 +134,11 @@ def shadow_paste(base, ui, box, radius=22):
 def local_zoom(base, ui, src_box, dest_box, label):
     """局部放大 callout：从真实截图裁切区域并按比例放大，带暖色高亮边框。"""
     x0, y0, x1, y1 = [int(v) for v in src_box]
+    # 防止裁切坐标超出真实截图尺寸导致黑边
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(ui.width, x1), min(ui.height, y1)
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError(f"invalid zoom crop: {src_box} vs image {ui.size}")
     crop = ui.crop((x0, y0, x1, y1)).convert('RGBA')
     dx0, dy0, dx1, dy1 = [int(v) for v in dest_box]
     dw, dh = dx1 - dx0, dy1 - dy0
@@ -197,13 +202,13 @@ def build(idx, ui, main_title, sub, slogans, tags, layout):
         # 01 整体介绍：单张主界面上下居中
         shadow_paste(img, ui, (1440, 500, 3700, 1700), radius=20)
     elif layout == 'focus1':
-        # 02 核心功能：主界面 + 参数面板局部放大
+        # 02 核心功能：完整主界面 + 参数面板局部放大（裁切坐标基于 2x 截图 2880x1800）
         shadow_paste(img, ui, (1440, 340, 3700, 1540), radius=20)
-        local_zoom(img, ui, (60, 300, 760, 900), (2750, 1480, 3660, 2010), '序号 / 占位符设置')
+        local_zoom(img, ui, (60, 900, 1450, 1750), (2780, 1500, 3660, 2040), '序号 / 占位符设置')
     elif layout == 'focus2':
-        # 03 功能展示：主界面 + 预览画布局部放大
+        # 03 功能展示：完整主界面 + 预览画布局部放大
         shadow_paste(img, ui, (1440, 340, 3700, 1540), radius=20)
-        local_zoom(img, ui, (760, 560, 1400, 1000), (2700, 1480, 3660, 1980), '所见即所得预览')
+        local_zoom(img, ui, (1500, 850, 2820, 1700), (2740, 1520, 3660, 2040), '所见即所得预览')
     else:
         # 04 使用效果：宽幅主界面 + 处理进度区放大
         shadow_paste(img, ui, (1440, 620, 3700, 1820), radius=20)
@@ -227,9 +232,9 @@ def main():
     tags = ['批量编号', '时间戳', '文件名打标', '实时预览', '本地运行', '原图只读']
     build(1, ui, ['一键批量', '图片印记'], '批量编号 · 时间戳 · 文件名打标，一键完成',
           [('给成批图片快速打标', 48), ('所见即所得，原图只读不改动', 40)], tags, 'single')
-    build(2, uis, ['序号与', '占位符'], '固定文字、序号、日期时间自由组合',
+    build(2, ui, ['序号与', '占位符'], '固定文字、序号、日期时间自由组合',
           [('{文件名}_{序号}_{日期}', 46), ('起始值 · 补零位数 · 步长可调', 40)], tags, 'focus1')
-    build(3, uip, ['九宫格', '与平铺'], '精确定位与整图平铺，样式所见即所得',
+    build(3, ui, ['九宫格', '与平铺'], '精确定位与整图平铺，样式所见即所得',
           [('九宫格定位 / 平铺全图', 46), ('字号按图宽百分比自适应', 40)], tags, 'focus2')
     build(4, uiw, ['批量处理', '一键导出'], '进度可视、单张失败不中断，原子写入保护原图',
           [('拖入即处理，失败自动汇总', 46), ('导出文件冲突自动加序号', 40)], tags, 'result')
