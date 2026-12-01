@@ -237,8 +237,9 @@ onMounted(async () => {
   } catch {
     /* 非 Tauri 环境：无原生拖放，浏览器拖放仅提示 */
   }
-  // 仅 dev 模式暴露：CI 截图脚本注入真实图片素材用；生产构建不会包含此分支。
-  if (import.meta.env.DEV && typeof window !== 'undefined') {
+  // CI 截图专用钩子：?promo=1 时暴露，供截图脚本注入真实图片素材。
+  // 仅在显式 URL 参数下启用，正常用户运行不会有此全局函数。
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('promo')) {
     ;(window as unknown as Record<string, unknown>).__promoAddFiles = (paths: string[]) => void addPaths(paths)
   }
 })
