@@ -237,6 +237,10 @@ onMounted(async () => {
   } catch {
     /* 非 Tauri 环境：无原生拖放，浏览器拖放仅提示 */
   }
+  // 仅 dev 模式暴露：CI 截图脚本注入真实图片素材用；生产构建不会包含此分支。
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    ;(window as unknown as Record<string, unknown>).__promoAddFiles = (paths: string[]) => void addPaths(paths)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -255,7 +259,7 @@ const dateFormats = ['YYYYMMDD', 'YYYY-MM-DD', 'YYYY-MM-DD HH:mm', 'YYYYMMDDHHmm
 </script>
 
 <template>
-  <section class="h-full w-full flex flex-col gap-2 text-[13px] text-slate-700 dark:text-slate-200 min-h-0">
+  <section class="stamp-studio h-full w-full flex flex-col gap-2 text-[13px] text-slate-700 dark:text-slate-200 min-h-0">
     <!-- 顶部：拖放区 + 文件列表 -->
     <div class="flex gap-2 min-h-0" style="height: 42%">
       <!-- 拖放区 -->
